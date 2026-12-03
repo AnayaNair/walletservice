@@ -26,6 +26,16 @@ The service creates `wallet.db` in the current directory on startup. Set
 <http://127.0.0.1:8000/> for the wallet dashboard, or
 <http://127.0.0.1:8000/docs> for interactive API documentation.
 
+## Deploy a demo to Render
+
+The repository includes a Render Blueprint (`render.yaml`). In Render, choose
+**New > Blueprint**, connect `AnayaNair/walletservice`, and deploy the
+`walletservice` service. Render will build the app and provide its public URL.
+The deployment uses a free instance and SQLite on ephemeral storage: wallet
+data can be erased when the service restarts or redeploys. The demo has no
+authentication, so anyone with the URL can create accounts, deposit, or
+transfer funds. Do not use it for real money or sensitive data.
+
 ## API
 
 - `POST /accounts` — create an account; optional JSON body: `{"owner_name":"Ari"}`
