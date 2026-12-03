@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wallet Service</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f3f6fb;
+    }
+    body { margin: 0; }
+    header {
+      padding: 28px max(24px, calc((100% - 1040px) / 2));
+      color: white;
+      background: #183b68;
+    }
+    header h1 { margin: 0 0 6px; font-size: 1.7rem; }
+    header p { margin: 0; color: #d7e5f7; }
+    main { max-width: 1040px; margin: 24px auto; padding: 0 20px 36px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    section {
+      padding: 20px;
+      border: 1px solid #dce3ed;
+      border-radius: 12px;
+      background: white;
+      box-shadow: 0 3px 12px #1720330b;
+    }
+    section.accounts { grid-column: 1 / -1; }
+    h2 { margin: 0 0 16px; font-size: 1.15rem; }
+    label { display: block; margin: 12px 0 6px; font-weight: 600; }
+    input, select {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 42px;
+      padding: 9px 10px;
+      border: 1px solid #b9c5d5;
+      border-radius: 7px;
+      font: inherit;
+      background: white;
+    }
+    button {
+      min-height: 40px;
+      margin-top: 15px;
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 7px;
+      color: white;
+      background: #1762ad;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover { background: #104c89; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .muted { color: #5b6678; font-size: .92rem; }
+    #status { min-height: 24px; margin: 14px 0; font-weight: 600; }
+    #status.error { color: #a4262c; }
+    #status.success { color: #187443; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 11px 9px; border-bottom: 1px solid #e4e9f0; }
+    th { color: #46536a; font-size: .88rem; }
+    td button { min-height: 34px; margin: 0; padding: 5px 10px; }
+    .account-id { color: #5b6678; font-size: .82rem; }
+    @media (max-width: 680px) {
+      .grid { grid-template-columns: 1fr; }
+      section.accounts { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Wallet Service</h1>
+    <p>Create accounts, add funds, transfer money, and check balances.</p>
+  </header>
+  <main>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="grid">
+      <section>
+        <h2>Create an account</h2>
+        <form id="create-form">
+          <label for="owner-name">Owner name</label>
+          <input id="owner-name" name="owner_name" maxlength="120" required
+                 placeholder="e.g. Alex">
+          <p class="muted">New accounts start at ₹0.00. Add money below.</p>
+          <button type="submit">Create account</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Deposit money</h2>
+        <form id="deposit-form">
+          <label for="deposit-account">Deposit into account</label>
+          <select id="deposit-account" name="account_id" required></select>
+          <label for="deposit-amount">Amount (₹)</label>
+          <input id="deposit-amount" name="amount" type="number" min="0.01"
+                 step="0.01" required placeholder="e.g. 250.00">
+          <button type="submit">Deposit</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Transfer money</h2>
+        <form id="transfer-form">
+          <label for="source-account">From account</label>
+          <select id="source-account" name="source_account_id" required></select>
+          <label for="destination-account">To account</label>
+          <select id="destination-account" name="destination_account_id"
+                  required></select>
+          <label for="transfer-amount">Amount (₹)</label>
+          <input id="transfer-amount" name="amount" type="number" min="0.01"
+                 step="0.01" required placeholder="e.g. 50.00">
+          <button type="submit">Transfer</button>
+        </form>
+      </section>
+
+      <section class="accounts">
+        <h2>Accounts and balances</h2>
+        <p class="muted">Balances are shown in rupees. Select “Read balance” to fetch the latest amount.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Owner</th><th>Account ID</th><th>Balance</th><th></th></tr>
+            </thead>
+            <tbody id="account-rows"></tbody>
+          </table>
+        </div>
+        <button id="refresh-accounts" type="button">Refresh accounts</button>
+      </section>
+    </div>
+    <p class="muted">Money is entered in rupees and stored as integer paise.
+      <a href="/docs">API documentation</a>
+    </p>
+  </main>
+  <script>
+    const statusBox = document.getElementById("status");
+    const accountSelects = [
+      document.getElementById("deposit-account"),
+      document.getElementById("source-account"),
+      document.getElementById("destination-account")
+    ];
+
+    function showStatus(message, isError = false) {
+      statusBox.textContent = message;
+      statusBox.className = isError ? "error" : "success";
+    }
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        }
+      });
+      const data = response.status === 204 ? null : await response.json();
+      if (!response.ok) {
+        throw new Error(data?.detail || `Request failed (${response.status})`);
+      }
+      return data;
+    }
+
+    function toPaise(value) {
+      const parts = value.trim().split(".");
+      const rupees = Number(parts[0]);
+      const paise = Number((parts[1] || "").padEnd(2, "0"));
+      const result = rupees * 100 + paise;
+      if (!Number.isSafeInteger(result) || result <= 0) {
+        throw new Error("Enter a valid amount greater than ₹0.00.");
+      }
+      return result;
+    }
+
+    function formatMoney(paise) {
+      return (paise / 100).toLocaleString("en-IN", {
+        style: "currency",
+        currency: "INR"
+      });
+    }
+
+    async function loadAccounts() {
+      const previousValues = accountSelects.map(select => select.value);
+      const accounts = await api("/accounts");
+
+      accountSelects.forEach((select, index) => {
+        select.replaceChildren(new Option("Select an account", ""));
+        accounts.forEach(account => {
+          const label = account.owner_name || "Unnamed account";
+          select.add(new Option(
+            `${label} — ${formatMoney(account.balance_paise)} (${account.id.slice(0, 8)})`,
+            account.id
+          ));
+        });
+        if (accounts.some(account => account.id === previousValues[index])) {
+          select.value = previousValues[index];
+        }
+      });
+
+      const rows = document.getElementById("account-rows");
+      rows.replaceChildren();
+      if (accounts.length === 0) {
+        const row = rows.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 4;
+        cell.textContent = "No accounts yet. Create one above to get started.";
+      } else {
+        accounts.forEach(account => {
+          const row = rows.insertRow();
+          row.insertCell().textContent = account.owner_name || "Unnamed account";
+          const idCell = row.insertCell();
+          idCell.textContent = account.id;
+          idCell.className = "account-id";
+          const balanceCell = row.insertCell();
+          balanceCell.textContent = formatMoney(account.balance_paise);
+          const actionCell = row.insertCell();
+          const readButton = document.createElement("button");
+          readButton.type = "button";
+          readButton.textContent = "Read balance";
+          readButton.addEventListener("click", async () => {
+            try {
+              const balance = await api(`/accounts/${encodeURIComponent(account.id)}/balance`);
+              balanceCell.textContent = formatMoney(balance.balance_paise);
+              showStatus(`Balance for ${account.owner_name || "account"} updated.`);
+            } catch (error) {
+              showStatus(error.message, true);
+            }
+          });
+          actionCell.append(readButton);
+        });
+      }
+      return accounts;
+    }
+
+    document.getElementById("create-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        const ownerName = new FormData(form).get("owner_name");
+        const account = await api("/accounts", {
+          method: "POST",
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify({ owner_name: ownerName })
+        });
+        form.reset();
+        await loadAccounts();
+        showStatus(`Account created for ${account.owner_name}.`);
+      } catch (error) {
+        showStatus(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("deposit-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        const fields = new FormData(form);
+        const accountId = fields.get("account_id");
+        const amountPaise = toPaise(fields.get("amount"));
+        await api(`/accounts/${encodeURIComponent(accountId)}/deposit`, {
+          method: "POST",
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify({ amount_paise: amountPaise })
+        });
+        form.reset();
+        await loadAccounts();
+        showStatus(`Deposited ${formatMoney(amountPaise)}.`);
+      } catch (error) {
+        showStatus(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("transfer-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        const fields = new FormData(form);
+        const sourceId = fields.get("source_account_id");
+        const destinationId = fields.get("destination_account_id");
+        if (sourceId === destinationId) {
+          throw new Error("Choose two different accounts for a transfer.");
+        }
+        const amountPaise = toPaise(fields.get("amount"));
+        await api("/transfers", {
+          method: "POST",
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify({
+            source_account_id: sourceId,
+            destination_account_id: destinationId,
+            amount_paise: amountPaise
+          })
+        });
+        form.reset();
+        await loadAccounts();
+        showStatus(`Transferred ${formatMoney(amountPaise)} successfully.`);
+      } catch (error) {
+        showStatus(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("refresh-accounts").addEventListener("click", async () => {
+      try {
+        const accounts = await loadAccounts();
+        showStatus(`Loaded ${accounts.length} account(s).`);
+      } catch (error) {
+        showStatus(error.message, true);
+      }
+    });
+
+    loadAccounts().catch(error => showStatus(error.message, true));
+  </script>
+</body>
+</html>
